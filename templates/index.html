@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FB Downloader</title>
+    <style>
+        /* Desain rapi di tengah, responsif untuk HP */
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
+            margin: 0; 
+            padding: 20px;
+            background-color: #f0f2f5; 
+            display: flex;
+            align-items: center;      /* Posisikan di tengah secara vertikal */
+            justify-content: center;  /* Posisikan di tengah secara horizontal */
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+        
+        .container { 
+            background: white; 
+            padding: 30px 20px; 
+            border-radius: 16px;      /* Sudut membulat di semua sisi */
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08); 
+            width: 100%;
+            max-width: 400px;         /* Lebar maksimal agar pas seperti ukuran HP */
+        }
+
+        h2 {
+            text-align: center;
+            margin-top: 0;
+            margin-bottom: 25px;
+            color: #1c1e21;
+            font-size: 24px;
+        }
+
+        /* Kolom input dan tombol paste sejajar */
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        input { 
+            flex-grow: 1; 
+            padding: 14px; 
+            border: 1px solid #ccd0d5; 
+            border-radius: 10px; 
+            font-size: 16px;
+            outline: none;
+            width: 100%; /* Memastikan tidak keluar batas */
+            box-sizing: border-box;
+        }
+
+        input:focus { border-color: #1877f2; }
+
+        .btn-paste {
+            background: #e4e6eb;
+            color: #050505;
+            border: none;
+            padding: 0 16px;
+            border-radius: 10px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .btn-paste:active { background: #d8dadf; }
+
+        .btn-search { 
+            width: 100%;
+            background: #1877f2; 
+            color: white; 
+            padding: 15px; 
+            border: none; 
+            border-radius: 10px; 
+            cursor: pointer; 
+            font-size: 16px; 
+            font-weight: bold;
+            box-shadow: 0 2px 4px rgba(24, 119, 242, 0.4);
+        }
+        .btn-search:active { background: #166fe5; transform: scale(0.98); }
+        
+        #result { 
+            margin-top: 20px; 
+            text-align: center;
+        }
+
+        a.download-btn { 
+            display: block; 
+            background: #42b72a; 
+            color: white; 
+            padding: 15px; 
+            text-decoration: none; 
+            border-radius: 10px; 
+            margin-top: 15px; 
+            font-weight: bold;
+            font-size: 16px;
+            box-shadow: 0 2px 4px rgba(66, 183, 42, 0.4);
+        }
+        a.download-btn:active { background: #36a420; transform: scale(0.98); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>FB Downloader</h2>
+        
+        <div class="input-group">
+            <input type="text" id="fb-url" placeholder="Link video FB di sini...">
+            <button class="btn-paste" onclick="pasteText()">Paste</button>
+        </div>
+        
+        <button class="btn-search" onclick="getVideo()">Cari Video</button>
+        
+        <div id="result"></div>
+    </div>
+
+    <script>
+        async function pasteText() {
+            try {
+                const text = await navigator.clipboard.readText();
+                document.getElementById('fb-url').value = text;
+            } catch (err) {
+                alert("Browser memblokir auto-paste. Silakan tekan & tahan kolom input, lalu pilih 'Tempel/Paste'.");
+            }
+        }
+
+        async function getVideo() {
+            const urlInput = document.getElementById('fb-url').value;
+            const resultDiv = document.getElementById('result');
+
+            if (!urlInput) {
+                resultDiv.innerHTML = '<p style="color:#e41e3f; font-weight:bold;">Masukkan link terlebih dahulu!</p>';
+                return;
+            }
+
+            resultDiv.innerHTML = '<p style="color:#65676b;">Sedang memproses... mohon tunggu.</p>';
+
+            try {
+                const response = await fetch('/get-video', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: urlInput })
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    resultDiv.innerHTML = `<p style="color:#e41e3f; font-weight:bold;">Error: ${data.error}</p>`;
+                } else {
+                    resultDiv.innerHTML = `
+                        <p style="color:#65676b; font-size:14px; margin-bottom:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${data.title}</p>
+                        <a href="${data.video_url}" class="download-btn" target="_blank" rel="noopener noreferrer">⬇️ Download Video</a>
+                    `;
+                }
+            } catch (error) {
+                resultDiv.innerHTML = '<p style="color:#e41e3f; font-weight:bold;">Terjadi kesalahan sistem.</p>';
+            }
+        }
+    </script>
+</body>
+</html>
