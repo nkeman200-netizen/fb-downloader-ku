@@ -1,21 +1,27 @@
-# Gunakan image resmi Python yang ringan
 FROM python:3.11-slim
 
-# Install library sistem ffmpeg (sangat disarankan untuk yt-dlp agar proses ekstraksi lancar)
-RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
+# Deno dipakai yt-dlp sebagai JS runtime untuk memecahkan challenge YouTube
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
-# Tentukan direktori kerja di dalam container
+# Install ffmpeg secara minimalis agar hemat ruang disk LXC
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
-# Salin file requirements dan install dependensi
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt
 
-# Salin seluruh kode proyek ke dalam container
 COPY . .
 
-# Beritahu Docker bahwa aplikasi berjalan di port 8080 (sesuai kode main.py Anda)
+RUN mkdir -p /tmp/media_downloader /app/cookies
+
 EXPOSE 8080
 
-# Jalankan Flask menggunakan Gunicorn untuk lingkungan production VPS
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "main:app"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)" || exit 1
+
+# 1 worker + 8 threads: sangat hemat RAM (penting untuk LXC 2GB) dan menjaga in-memory job queue tetap sinkron
+CMD ["gunicorn", "--worker-class", "gthread", "--workers", "1", "--threads", "8", "--timeout", "120", "--bind", "0.0.0.0:8080", "app:app"]

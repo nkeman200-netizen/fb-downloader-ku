@@ -2,161 +2,740 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>FB Downloader</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Downloader — FB, YouTube & X</title>
     <style>
-        /* Desain rapi di tengah, responsif untuk HP */
-        body { 
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
-            margin: 0; 
-            padding: 20px;
-            background-color: #f0f2f5; 
-            display: flex;
-            align-items: center;      /* Posisikan di tengah secara vertikal */
-            justify-content: center;  /* Posisikan di tengah secara horizontal */
-            min-height: 100vh;
+        :root {
+            color-scheme: light dark;
+            --bg: #f3f5f8;
+            --card: #ffffff;
+            --text: #14171a;
+            --muted: #5b6673;
+            --border: #cfd7e0;
+            --input-bg: #ffffff;
+            --secondary-bg: #e7ecf2;
+            --secondary-hover: #dae2ec;
+            --primary: #1877f2;
+            --primary-hover: #1464cc;
+            --success: #16a34a;
+            --success-hover: #15803d;
+            --danger: #dc2626;
+            --danger-bg: #fef2f2;
+            --badge-bg: #eef2f7;
+            --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+            --accent-hue: 214;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0f1419;
+                --card: #182028;
+                --text: #f1f5f9;
+                --muted: #94a3b8;
+                --border: #334155;
+                --input-bg: #111820;
+                --secondary-bg: #24303c;
+                --secondary-hover: #2f3e4d;
+                --danger-bg: #2a1215;
+                --badge-bg: #24303c;
+                --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+            }
+        }
+
+        * {
             box-sizing: border-box;
         }
-        
-        .container { 
-            background: white; 
-            padding: 30px 20px; 
-            border-radius: 16px;      /* Sudut membulat di semua sisi */
-            box-shadow: 0 4px 20px rgba(0,0,0,0.08); 
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 1rem;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100dvh;
+            line-height: 1.45;
+        }
+
+        .container {
+            background: var(--card);
+            padding: 1.75rem 1.25rem;
+            border-radius: 1.125rem;
+            box-shadow: var(--shadow);
             width: 100%;
-            max-width: 400px;         /* Lebar maksimal agar pas seperti ukuran HP */
+            max-width: 440px;
         }
 
-        h2 {
+        header {
             text-align: center;
-            margin-top: 0;
-            margin-bottom: 25px;
-            color: #1c1e21;
-            font-size: 24px;
+            margin-block-end: 1.25rem;
         }
 
-        /* Kolom input dan tombol paste sejajar */
+        h1 {
+            margin: 0 0 0.5rem;
+            font-size: 1.45rem;
+            letter-spacing: -0.01em;
+        }
+
+        .platforms {
+            display: flex;
+            justify-content: center;
+            gap: 0.45rem;
+            flex-wrap: wrap;
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .platform-pill {
+            font-size: 0.78rem;
+            font-weight: 600;
+            padding: 0.25rem 0.65rem;
+            border-radius: 999px;
+            background: var(--badge-bg);
+            color: var(--muted);
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+
+        .platform-pill[data-active="true"] {
+            background: var(--primary);
+            color: #ffffff;
+        }
+
+        .platform-pill[data-platform="youtube"][data-active="true"] {
+            background: #dc2626;
+        }
+
+        .platform-pill[data-platform="x"][data-active="true"] {
+            background: #111827;
+            color: #ffffff;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            .platform-pill[data-platform="x"][data-active="true"] {
+                background: #f8fafc;
+                color: #0f172a;
+            }
+        }
+
+        .field-label {
+            display: block;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--muted);
+            margin-block-end: 0.4rem;
+        }
+
         .input-group {
             display: flex;
-            gap: 10px;
-            margin-bottom: 20px;
+            gap: 0.5rem;
+            margin-block-end: 0.75rem;
         }
 
-        input { 
-            flex-grow: 1; 
-            padding: 14px; 
-            border: 1px solid #ccd0d5; 
-            border-radius: 10px; 
-            font-size: 16px;
-            outline: none;
-            width: 100%; /* Memastikan tidak keluar batas */
-            box-sizing: border-box;
+        .input-wrap {
+            position: relative;
+            flex: 1;
+            min-width: 0;
         }
 
-        input:focus { border-color: #1877f2; }
+        input[type="url"] {
+            width: 100%;
+            min-height: 50px;
+            padding: 0.75rem 2.4rem 0.75rem 0.85rem;
+            border: 1.5px solid var(--border);
+            border-radius: 0.75rem;
+            background: var(--input-bg);
+            color: var(--text);
+            font: inherit;
+            font-size: max(1rem, 1em);
+        }
+
+        input[type="url"]:focus-visible,
+        button:focus-visible,
+        a.download-btn:focus-visible {
+            outline: 3px solid var(--primary);
+            outline-offset: 2px;
+        }
+
+        input[type="url"]:user-invalid {
+            border-color: var(--danger);
+        }
+
+        .btn-clear {
+            position: absolute;
+            inset-inline-end: 0.35rem;
+            inset-block-start: 50%;
+            transform: translateY(-50%);
+            width: 34px;
+            height: 34px;
+            border: none;
+            border-radius: 999px;
+            background: transparent;
+            color: var(--muted);
+            font-size: 1.15rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .btn-clear[hidden] {
+            display: none;
+        }
 
         .btn-paste {
-            background: #e4e6eb;
-            color: #050505;
+            min-height: 50px;
+            min-width: 78px;
+            padding: 0 0.9rem;
             border: none;
-            padding: 0 16px;
-            border-radius: 10px;
+            border-radius: 0.75rem;
+            background: var(--secondary-bg);
+            color: var(--text);
+            font: inherit;
+            font-size: 0.92rem;
             font-weight: 600;
             cursor: pointer;
-            font-size: 14px;
+            flex-shrink: 0;
         }
-        .btn-paste:active { background: #d8dadf; }
 
-        .btn-search { 
-            width: 100%;
-            background: #1877f2; 
-            color: white; 
-            padding: 15px; 
-            border: none; 
-            border-radius: 10px; 
-            cursor: pointer; 
-            font-size: 16px; 
-            font-weight: bold;
-            box-shadow: 0 2px 4px rgba(24, 119, 242, 0.4);
+        .btn-paste:hover {
+            background: var(--secondary-hover);
         }
-        .btn-search:active { background: #166fe5; transform: scale(0.98); }
-        
-        #result { 
-            margin-top: 20px; 
+
+        .btn-submit {
+            width: 100%;
+            min-height: 52px;
+            padding: 0.85rem 1rem;
+            border: none;
+            border-radius: 0.75rem;
+            background: var(--primary);
+            color: #ffffff;
+            font: inherit;
+            font-size: 1rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.1s ease, background-color 0.15s ease, opacity 0.15s ease;
+        }
+
+        .btn-submit:hover:not(:disabled) {
+            background: var(--primary-hover);
+        }
+
+        .btn-submit:active:not(:disabled) {
+            transform: scale(0.985);
+        }
+
+        .btn-submit:disabled {
+            opacity: 0.65;
+            cursor: wait;
+        }
+
+        .hint {
+            margin: 0.55rem 0 0;
+            font-size: 0.78rem;
+            color: var(--muted);
             text-align: center;
         }
 
-        a.download-btn { 
-            display: block; 
-            background: #42b72a; 
-            color: white; 
-            padding: 15px; 
-            text-decoration: none; 
-            border-radius: 10px; 
-            margin-top: 15px; 
-            font-weight: bold;
-            font-size: 16px;
-            box-shadow: 0 2px 4px rgba(66, 183, 42, 0.4);
+        .result-area {
+            margin-block-start: 1.25rem;
         }
-        a.download-btn:active { background: #36a420; transform: scale(0.98); }
+
+        .result-area:empty {
+            display: none;
+        }
+
+        .status-card {
+            padding: 0.95rem 1rem;
+            border-radius: 0.85rem;
+            border: 1px solid var(--border);
+            background: var(--input-bg);
+        }
+
+        .status-card + .status-card {
+            margin-block-start: 0.75rem;
+        }
+
+        .status-card.error {
+            border-color: var(--danger);
+            background: var(--danger-bg);
+            color: var(--danger);
+            font-weight: 600;
+            font-size: 0.92rem;
+        }
+
+        .meta-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            margin-block-end: 0.45rem;
+            font-size: 0.78rem;
+            color: var(--muted);
+        }
+
+        .meta-badge {
+            font-weight: 700;
+            padding: 0.15rem 0.5rem;
+            border-radius: 0.4rem;
+            background: var(--badge-bg);
+            color: var(--text);
+        }
+
+        .video-title {
+            margin: 0 0 0.75rem;
+            font-size: 0.92rem;
+            font-weight: 600;
+            color: var(--text);
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            word-break: break-word;
+        }
+
+        .progress-text {
+            margin: 0 0 0.45rem;
+            font-size: 0.85rem;
+            color: var(--muted);
+        }
+
+        progress {
+            width: 100%;
+            height: 0.65rem;
+            accent-color: hsl(var(--accent-hue, 214) 85% 52%);
+        }
+
+        a.download-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            width: 100%;
+            min-height: 48px;
+            padding: 0.75rem 1rem;
+            background: var(--success);
+            color: #ffffff;
+            text-decoration: none;
+            border-radius: 0.7rem;
+            font-weight: 700;
+            font-size: 0.96rem;
+            transition: background-color 0.15s ease, transform 0.1s ease;
+        }
+
+        a.download-btn:hover {
+            background: var(--success-hover);
+        }
+
+        a.download-btn:active {
+            transform: scale(0.985);
+        }
+
+        .auto-note {
+            margin: 0.5rem 0 0;
+            font-size: 0.76rem;
+            color: var(--muted);
+            text-align: center;
+        }
+
+        @media (pointer: coarse) {
+            input[type="url"],
+            .btn-paste,
+            .btn-submit,
+            a.download-btn {
+                min-height: 52px;
+            }
+        }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h2>FB Downloader</h2>
-        
-        <div class="input-group">
-            <input type="text" id="fb-url" placeholder="Link video FB di sini...">
-            <button class="btn-paste" onclick="pasteText()">Paste</button>
-        </div>
-        
-        <button class="btn-search" onclick="getVideo()">Cari Video</button>
-        
-        <div id="result"></div>
-    </div>
+    <main class="container">
+        <header>
+            <h1>Video Downloader</h1>
+            <ul class="platforms" aria-label="Platform didukung">
+                <li class="platform-pill" data-platform="facebook">Facebook</li>
+                <li class="platform-pill" data-platform="youtube">YouTube</li>
+                <li class="platform-pill" data-platform="x">X / Twitter</li>
+            </ul>
+        </header>
+
+        <form id="download-form" action="/api/process" method="POST" novalidate>
+            <label for="video-url" class="field-label">Tempel link video</label>
+            <div class="input-group">
+                <div class="input-wrap">
+                    <input
+                        type="url"
+                        id="video-url"
+                        name="url"
+                        placeholder="https://..."
+                        autocomplete="off"
+                        autocorrect="off"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        enterkeyhint="go"
+                        aria-describedby="url-hint"
+                        required
+                    >
+                    <button
+                        type="button"
+                        id="clear-btn"
+                        class="btn-clear"
+                        aria-label="Hapus link"
+                        hidden
+                    >&times;</button>
+                </div>
+                <button type="button" id="paste-btn" class="btn-paste">Tempel</button>
+            </div>
+
+            <button type="submit" id="submit-btn" class="btn-submit">Download HD</button>
+            <p id="url-hint" class="hint">Otomatis pilih resolusi tertinggi (MP4)</p>
+        </form>
+
+        <section id="result" class="result-area" role="status" aria-live="polite"></section>
+    </main>
 
     <script>
-        async function pasteText() {
-            try {
-                const text = await navigator.clipboard.readText();
-                document.getElementById('fb-url').value = text;
-            } catch (err) {
-                alert("Browser memblokir auto-paste. Silakan tekan & tahan kolom input, lalu pilih 'Tempel/Paste'.");
-            }
-        }
+        (() => {
+            const form = document.getElementById("download-form");
+            const urlInput = document.getElementById("video-url");
+            const clearBtn = document.getElementById("clear-btn");
+            const pasteBtn = document.getElementById("paste-btn");
+            const submitBtn = document.getElementById("submit-btn");
+            const resultEl = document.getElementById("result");
+            const pills = Array.from(document.querySelectorAll(".platform-pill"));
 
-        async function getVideo() {
-            const urlInput = document.getElementById('fb-url').value;
-            const resultDiv = document.getElementById('result');
+            let activePollTimers = [];
 
-            if (!urlInput) {
-                resultDiv.innerHTML = '<p style="color:#e41e3f; font-weight:bold;">Masukkan link terlebih dahulu!</p>';
-                return;
-            }
-
-            resultDiv.innerHTML = '<p style="color:#65676b;">Sedang memproses... mohon tunggu.</p>';
-
-            try {
-                const response = await fetch('/get-video', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url: urlInput })
-                });
-
-                const data = await response.json();
-
-                if (data.error) {
-                    resultDiv.innerHTML = `<p style="color:#e41e3f; font-weight:bold;">Error: ${data.error}</p>`;
-                } else {
-                    resultDiv.innerHTML = `
-                        <p style="color:#65676b; font-size:14px; margin-bottom:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${data.title}</p>
-                        <a href="${data.video_url}" class="download-btn" target="_blank" rel="noopener noreferrer">⬇️ Download Video</a>
-                    `;
+            function clearPollTimers() {
+                for (const id of activePollTimers) {
+                    window.clearTimeout(id);
                 }
-            } catch (error) {
-                resultDiv.innerHTML = '<p style="color:#e41e3f; font-weight:bold;">Terjadi kesalahan sistem.</p>';
+                activePollTimers = [];
             }
-        }
+
+            function detectClientPlatform(value) {
+                const raw = value.trim();
+                if (!raw) return null;
+                try {
+                    const host = new URL(raw).hostname.toLowerCase();
+                    if (/(^|\.)(facebook\.com|fb\.watch|fb\.com)$/.test(host)) return "facebook";
+                    if (/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/.test(host)) return "youtube";
+                    if (/(^|\.)(x\.com|twitter\.com|t\.co|fxtwitter\.com|vxtwitter\.com|fixupx\.com)$/.test(host)) return "x";
+                } catch {
+                    return null;
+                }
+                return null;
+            }
+
+            function syncInputUI() {
+                const val = urlInput.value.trim();
+                clearBtn.hidden = val.length === 0;
+                const detected = detectClientPlatform(val);
+                for (const pill of pills) {
+                    pill.dataset.active = String(pill.dataset.platform === detected);
+                }
+            }
+
+            function setLoading(loading, label = "Download HD") {
+                submitBtn.disabled = loading;
+                submitBtn.textContent = label;
+            }
+
+            function showError(message) {
+                resultEl.replaceChildren();
+                const card = document.createElement("div");
+                card.className = "status-card error";
+                card.textContent = message;
+                resultEl.appendChild(card);
+            }
+
+            function showIndeterminate(message) {
+                resultEl.replaceChildren();
+                const card = document.createElement("div");
+                card.className = "status-card";
+
+                const text = document.createElement("p");
+                text.className = "progress-text";
+                text.textContent = message;
+
+                const bar = document.createElement("progress");
+                card.append(text, bar);
+                resultEl.appendChild(card);
+            }
+
+            function triggerSameOriginDownload(url) {
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.download = "";
+                anchor.style.display = "none";
+                document.body.appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+            }
+
+            function createReadyCard({ platformLabel, title, resolution, sizeMb, downloadUrl, isDirect, autoStarted }) {
+                const card = document.createElement("div");
+                card.className = "status-card";
+
+                const meta = document.createElement("div");
+                meta.className = "meta-row";
+
+                const leftBadge = document.createElement("span");
+                leftBadge.className = "meta-badge";
+                leftBadge.textContent = `${platformLabel} • ${resolution || "HD"}`;
+
+                const rightInfo = document.createElement("span");
+                rightInfo.textContent = sizeMb ? `${sizeMb} MB` : (isDirect ? "Direct MP4" : "MP4");
+
+                meta.append(leftBadge, rightInfo);
+
+                const titleEl = document.createElement("p");
+                titleEl.className = "video-title";
+                titleEl.textContent = title || "Video";
+
+                const link = document.createElement("a");
+                link.className = "download-btn";
+                link.href = downloadUrl;
+                link.textContent = autoStarted ? "Download Ulang Video" : "Download Video";
+                if (isDirect) {
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                } else {
+                    link.setAttribute("download", "");
+                }
+
+                card.append(meta, titleEl, link);
+
+                if (autoStarted) {
+                    const note = document.createElement("p");
+                    note.className = "auto-note";
+                    note.textContent = "Unduhan otomatis dimulai. Jika belum mulai, ketuk tombol di atas.";
+                    card.appendChild(note);
+                }
+
+                return card;
+            }
+
+            function createJobCard(jobInfo, platformLabel) {
+                const card = document.createElement("div");
+                card.className = "status-card";
+
+                const meta = document.createElement("div");
+                meta.className = "meta-row";
+                const badge = document.createElement("span");
+                badge.className = "meta-badge";
+                badge.textContent = platformLabel;
+                const pctLabel = document.createElement("span");
+                pctLabel.textContent = "Menyiapkan...";
+                meta.append(badge, pctLabel);
+
+                const titleEl = document.createElement("p");
+                titleEl.className = "video-title";
+                titleEl.textContent = jobInfo.title || "Memproses video...";
+
+                const msgEl = document.createElement("p");
+                msgEl.className = "progress-text";
+                msgEl.textContent = "Mengambil video resolusi tertinggi...";
+
+                const bar = document.createElement("progress");
+                bar.max = 100;
+                bar.value = 5;
+
+                card.append(meta, titleEl, msgEl, bar);
+                return { card, badge, pctLabel, titleEl, msgEl, bar };
+            }
+
+            async function pollJob(jobId, ui, platformLabel, shouldAutoDownload) {
+                try {
+                    const res = await fetch(`/api/job/${encodeURIComponent(jobId)}`, {
+                        cache: "no-store",
+                    });
+                    const data = await res.json();
+
+                    if (!res.ok) {
+                        const errCard = document.createElement("div");
+                        errCard.className = "status-card error";
+                        errCard.textContent = data.error || "Gagal memantau proses unduhan.";
+                        ui.card.replaceWith(errCard);
+                        return "error";
+                    }
+
+                    if (data.status === "error") {
+                        const errCard = document.createElement("div");
+                        errCard.className = "status-card error";
+                        errCard.textContent = data.error || "Gagal mengunduh video.";
+                        ui.card.replaceWith(errCard);
+                        return "error";
+                    }
+
+                    if (data.status === "ready" && data.download_url) {
+                        if (shouldAutoDownload) {
+                            triggerSameOriginDownload(data.download_url);
+                        }
+                        const readyCard = createReadyCard({
+                            platformLabel,
+                            title: data.title,
+                            resolution: data.resolution,
+                            sizeMb: data.file_size_mb,
+                            downloadUrl: data.download_url,
+                            isDirect: false,
+                            autoStarted: shouldAutoDownload,
+                        });
+                        ui.card.replaceWith(readyCard);
+                        return "ready";
+                    }
+
+                    const pct = typeof data.progress === "number" ? data.progress : 5;
+                    ui.bar.value = pct;
+                    ui.pctLabel.textContent = `${pct}%`;
+                    ui.msgEl.textContent = data.message || "Memproses...";
+
+                    return await new Promise((resolve) => {
+                        const timerId = window.setTimeout(async () => {
+                            resolve(await pollJob(jobId, ui, platformLabel, shouldAutoDownload));
+                        }, 1200);
+                        activePollTimers.push(timerId);
+                    });
+                } catch {
+                    const errCard = document.createElement("div");
+                    errCard.className = "status-card error";
+                    errCard.textContent = "Koneksi terputus saat memproses video.";
+                    ui.card.replaceWith(errCard);
+                    return "error";
+                }
+            }
+
+            async function submitUrl() {
+                const rawUrl = urlInput.value.trim();
+                urlInput.setCustomValidity("");
+
+                if (!rawUrl) {
+                    urlInput.setAttribute("aria-invalid", "true");
+                    showError("Masukkan link video terlebih dahulu.");
+                    urlInput.focus();
+                    return;
+                }
+
+                urlInput.removeAttribute("aria-invalid");
+                clearPollTimers();
+                setLoading(true, "Memproses...");
+                showIndeterminate("Menganalisis link video...");
+
+                try {
+                    const response = await fetch("/api/process", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ url: rawUrl }),
+                    });
+                    const data = await response.json();
+
+                    if (!response.ok || data.error) {
+                        showError(data.error || "Gagal memproses link video.");
+                        setLoading(false);
+                        return;
+                    }
+
+                    const platformLabel = data.platform_label || "Video";
+                    resultEl.replaceChildren();
+
+                    if (data.mode === "direct" && Array.isArray(data.items)) {
+                        for (const item of data.items) {
+                            resultEl.appendChild(
+                                createReadyCard({
+                                    platformLabel,
+                                    title: item.title,
+                                    resolution: item.resolution,
+                                    downloadUrl: item.download_url,
+                                    isDirect: true,
+                                    autoStarted: false,
+                                })
+                            );
+                        }
+                        setLoading(false);
+                        return;
+                    }
+
+                    if (data.mode === "job" && Array.isArray(data.jobs)) {
+                        const singleJob = data.jobs.length === 1;
+                        const pollPromises = [];
+
+                        for (const jobInfo of data.jobs) {
+                            if (jobInfo.direct && jobInfo.download_url) {
+                                resultEl.appendChild(
+                                    createReadyCard({
+                                        platformLabel,
+                                        title: jobInfo.title,
+                                        resolution: jobInfo.resolution,
+                                        downloadUrl: jobInfo.download_url,
+                                        isDirect: true,
+                                        autoStarted: false,
+                                    })
+                                );
+                            } else if (jobInfo.job_id) {
+                                const ui = createJobCard(jobInfo, platformLabel);
+                                resultEl.appendChild(ui.card);
+                                pollPromises.push(
+                                    pollJob(jobInfo.job_id, ui, platformLabel, singleJob)
+                                );
+                            }
+                        }
+
+                        await Promise.all(pollPromises);
+                        setLoading(false);
+                        return;
+                    }
+
+                    showError("Format respons server tidak dikenali.");
+                } catch {
+                    showError("Gagal terhubung ke server. Periksa koneksi internet kamu.");
+                } finally {
+                    setLoading(false);
+                }
+            }
+
+            form.addEventListener("submit", (event) => {
+                event.preventDefault();
+                submitUrl();
+            });
+
+            urlInput.addEventListener("input", () => {
+                urlInput.removeAttribute("aria-invalid");
+                syncInputUI();
+            });
+
+            clearBtn.addEventListener("click", () => {
+                urlInput.value = "";
+                clearPollTimers();
+                resultEl.replaceChildren();
+                syncInputUI();
+                urlInput.focus();
+            });
+
+            pasteBtn.addEventListener("click", async () => {
+                try {
+                    const text = (await navigator.clipboard.readText()).trim();
+                    if (!text) {
+                        showError("Clipboard kosong.");
+                        return;
+                    }
+                    urlInput.value = text;
+                    syncInputUI();
+                    // Jika clipboard sudah berupa link platform yang didukung, langsung proses agar super cepat!
+                    if (detectClientPlatform(text)) {
+                        submitUrl();
+                    } else {
+                        urlInput.focus();
+                    }
+                } catch {
+                    showError("Browser memblokir auto-paste. Ketuk & tahan kolom input lalu pilih Tempel.");
+                    urlInput.focus();
+                }
+            });
+
+            syncInputUI();
+        })();
     </script>
 </body>
 </html>

@@ -1,3 +1,3 @@
-Flask
-yt-dlp
-gunicorn
+Flask>=3.0.0
+yt-dlp[default]
+gunicorn>=22.0.0

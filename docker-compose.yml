@@ -1,9 +1,30 @@
-version: '3.8'
-
 services:
   web-downloader:
     build: .
     container_name: fb_downloader_app
     ports:
-      - "80:8080"
-    restart: always
+      - "${APP_PORT:-80}:8080"
+    environment:
+      - MAX_DURATION_SECONDS=1200
+      - MAX_FILESIZE_MB=600
+      - MIN_FREE_DISK_MB=1024
+      - MAX_TEMP_USAGE_MB=1024
+      - FILE_TTL_SECONDS=600
+      - MAX_WORKERS=2
+      - COOKIES_FILE=/app/cookies/cookies.txt
+      # Aktifkan baris di bawah jika menyalakan sidecar PO Token (profile: pot)
+      # - POT_SERVER_URL=http://bgutil-provider:4416
+    volumes:
+      # Opsional: taruh cookies.txt di ./cookies/cookies.txt bila YouTube/X meminta verifikasi
+      - ./cookies:/app/cookies:ro
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Sidecar opsional untuk melewati blokir bot YouTube pada IP server/kampus.
+  # Jalankan dengan: docker compose --profile pot up -d --build
+  bgutil-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    container_name: yt_pot_provider
+    profiles: ["pot"]
+    mem_limit: 256m
+    restart: unless-stopped
