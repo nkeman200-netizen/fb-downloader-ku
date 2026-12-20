@@ -4,6 +4,8 @@ import tempfile
 import time
 import unittest
 
+import yt_dlp
+
 import app as downloader
 
 
@@ -11,7 +13,13 @@ class HybridDownloaderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.orig_download_dir = downloader.DOWNLOAD_DIR
-        downloader.DOWNLOAD_DIR = Path(self.temp_dir.name)
+        self.orig_cookies_dir = downloader.COOKIES_DIR
+        self.orig_cookies_file = downloader.COOKIES_FILE
+        downloader.DOWNLOAD_DIR = Path(self.temp_dir.name) / "downloads"
+        downloader.DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        downloader.COOKIES_DIR = Path(self.temp_dir.name) / "cookies"
+        downloader.COOKIES_DIR.mkdir(parents=True, exist_ok=True)
+        downloader.COOKIES_FILE = str(downloader.COOKIES_DIR / "cookies.txt")
         with downloader.JOBS_LOCK:
             downloader.JOBS.clear()
         self.client = downloader.app.test_client()
@@ -20,6 +28,8 @@ class HybridDownloaderTests(unittest.TestCase):
         with downloader.JOBS_LOCK:
             downloader.JOBS.clear()
         downloader.DOWNLOAD_DIR = self.orig_download_dir
+        downloader.COOKIES_DIR = self.orig_cookies_dir
+        downloader.COOKIES_FILE = self.orig_cookies_file
         self.temp_dir.cleanup()
 
     def test_detect_platform_and_normalize(self) -> None:
@@ -29,21 +39,117 @@ class HybridDownloaderTests(unittest.TestCase):
         self.assertEqual(downloader.detect_platform("https://www.youtube.com/shorts/abc"), "youtube")
         self.assertEqual(downloader.detect_platform("https://x.com/user/status/123"), "x")
         self.assertEqual(downloader.detect_platform("https://fxtwitter.com/user/status/123"), "x")
+        self.assertEqual(downloader.detect_platform("https://vt.tiktok.com/ZSYabc123/"), "tiktok")
+        self.assertEqual(downloader.detect_platform("https://www.tiktok.com/@user/video/12345"), "tiktok")
+        self.assertEqual(downloader.detect_platform("https://www.instagram.com/reel/ABC123/"), "instagram")
+        self.assertEqual(downloader.detect_platform("https://ddinstagram.com/reel/ABC123/"), "instagram")
+
         self.assertEqual(
             downloader.normalize_url("https://fxtwitter.com/user/status/123"),
             "https://x.com/user/status/123",
         )
+        self.assertEqual(
+            downloader.normalize_url("https://ddinstagram.com/reel/ABC123/"),
+            "https://instagram.com/reel/ABC123/",
+        )
         self.assertIsNone(downloader.detect_platform("https://example.com/video.mp4"))
         self.assertIsNone(downloader.detect_platform("javascript:alert(1)"))
 
-    def test_pick_direct_mp4_hybrid_rules(self) -> None:
-        # YouTube selalu server-side mux (DASH + IP-locked CDN)
-        yt_entry = {
+    def test_resolve_cookies_per_platform_and_fallback(self) -> None:
+        self.assertIsNone(downloader.resolve_cookies_file("instagram"))
+
+        global_cookie = downloader.COOKIES_DIR / "cookies.txt"
+        global_cookie.write_text("# global cookie\n", encoding="utf-8")
+        self.assertEqual(downloader.resolve_cookies_file("instagram"), str(global_cookie))
+
+        ig_cookie = downloader.COOKIES_DIR / "instagram.txt"
+        ig_cookie.write_text("# instagram cookie\n", encoding="utf-8")
+        self.assertEqual(downloader.resolve_cookies_file("instagram"), str(ig_cookie))
+        self.assertEqual(downloader.resolve_cookies_file("youtube"), str(global_cookie))
+
+    def test_format_selectors_tiktok_no_watermark_and_youtube_1080p(self) -> None:
+        ydl = yt_dlp.YoutubeDL({"quiet": True})
+
+        # TikTok harus buang versi watermark dan pilih resolusi tertinggi non-watermark
+        tk_sel = ydl.build_format_selector(downloader.get_format_selector("tiktok"))
+        tk_sample = {
             "formats": [
-                {"ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "mp4a", "height": 360, "url": "https://googlevideo.com/a"},
+                {
+                    "format_id": "download_addr-0",
+                    "ext": "mp4",
+                    "vcodec": "h264",
+                    "acodec": "aac",
+                    "height": 1080,
+                    "format_note": "watermarked",
+                    "tbr": 3500,
+                    "url": "https://tiktok.com/wm.mp4",
+                },
+                {
+                    "format_id": "bytevc1_1080p",
+                    "ext": "mp4",
+                    "vcodec": "h265",
+                    "acodec": "aac",
+                    "height": 1080,
+                    "tbr": 2200,
+                    "url": "https://tiktok.com/clean1080.mp4",
+                },
             ]
         }
-        self.assertIsNone(downloader.pick_direct_mp4(yt_entry, "youtube"))
+        tk_picked = list(tk_sel(tk_sample))
+        self.assertEqual(tk_picked[0]["format_id"], "bytevc1_1080p")
+
+        # YouTube harus berhenti di <= 1080p meski tersedia 4K (2160p)
+        yt_sel = ydl.build_format_selector(downloader.get_format_selector("youtube"))
+        yt_sample = {
+            "formats": [
+                {
+                    "format_id": "313",
+                    "ext": "webm",
+                    "vcodec": "vp9",
+                    "acodec": "none",
+                    "height": 2160,
+                    "tbr": 15000,
+                    "url": "https://googlevideo.com/4k",
+                },
+                {
+                    "format_id": "137",
+                    "ext": "mp4",
+                    "vcodec": "avc1.640028",
+                    "acodec": "none",
+                    "height": 1080,
+                    "tbr": 4000,
+                    "url": "https://googlevideo.com/1080",
+                },
+                {
+                    "format_id": "140",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a.40.2",
+                    "abr": 128,
+                    "url": "https://googlevideo.com/audio",
+                },
+            ]
+        }
+        yt_picked = list(yt_sel(yt_sample))
+        self.assertEqual(yt_picked[0]["format_id"], "137+140")
+
+    def test_pick_direct_mp4_hybrid_rules(self) -> None:
+        # YouTube & TikTok selalu server-side job
+        sample_prog = {
+            "formats": [
+                {"ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "mp4a", "height": 1080, "url": "https://cdn.example/1080.mp4"},
+            ]
+        }
+        self.assertIsNone(downloader.pick_direct_mp4(sample_prog, "youtube"))
+        self.assertIsNone(downloader.pick_direct_mp4(sample_prog, "tiktok"))
+
+        # Instagram tanpa cookies & progressive tertinggi -> Direct MP4 instan
+        ig_picked = downloader.pick_direct_mp4(sample_prog, "instagram", uses_cookies=False)
+        self.assertIsNotNone(ig_picked)
+        self.assertEqual(ig_picked["resolution"], "1080p")
+
+        # Instagram jika sedang memakai cookies -> server-side agar bebas 403 di HP
+        self.assertIsNone(downloader.pick_direct_mp4(sample_prog, "instagram", uses_cookies=True))
 
         # FB progressive tertinggi -> Direct URL
         fb_prog = {
@@ -57,15 +163,16 @@ class HybridDownloaderTests(unittest.TestCase):
         self.assertEqual(picked["url"], "https://fbcdn.net/720.mp4")
         self.assertEqual(picked["resolution"], "720p")
 
-        # FB punya 1080p DASH terpisah vs 360p progressive -> wajib server mux agar dapat 1080p
-        fb_dash = {
+        # FB/IG punya 1080p DASH terpisah vs 360p progressive -> wajib server mux
+        dash_entry = {
             "formats": [
-                {"ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "mp4a", "height": 360, "url": "https://fbcdn.net/360.mp4"},
-                {"ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "none", "height": 1080, "url": "https://fbcdn.net/1080v.mp4"},
-                {"ext": "m4a", "protocol": "https", "vcodec": "none", "acodec": "mp4a", "url": "https://fbcdn.net/audio.m4a"},
+                {"ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "mp4a", "height": 360, "url": "https://cdn.example/360.mp4"},
+                {"ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "none", "height": 1080, "url": "https://cdn.example/1080v.mp4"},
+                {"ext": "m4a", "protocol": "https", "vcodec": "none", "acodec": "mp4a", "url": "https://cdn.example/audio.m4a"},
             ]
         }
-        self.assertIsNone(downloader.pick_direct_mp4(fb_dash, "facebook"))
+        self.assertIsNone(downloader.pick_direct_mp4(dash_entry, "facebook"))
+        self.assertIsNone(downloader.pick_direct_mp4(dash_entry, "instagram"))
 
         # X hanya HLS .m3u8 -> wajib server remux
         x_hls = {
@@ -85,6 +192,17 @@ class HybridDownloaderTests(unittest.TestCase):
         self.assertIsNotNone(picked_gif)
         self.assertEqual(picked_gif["url"], "https://video.twimg.com/tweet_video/gif.mp4")
 
+    def test_classify_errors_for_ig_and_tiktok(self) -> None:
+        ig_err = downloader.classify_error(
+            RuntimeError("Instagram sent an empty media response"), "instagram"
+        )
+        self.assertIn("instagram.txt", ig_err)
+
+        photo_err = downloader.classify_error(
+            RuntimeError("There is no video in this post"), "instagram"
+        )
+        self.assertIn("foto/slideshow", photo_err)
+
     def test_sanitize_and_content_disposition(self) -> None:
         name = downloader.sanitize_filename('Video: Test / "Baru" 🎬\n', "mp4")
         self.assertEqual(name, "Video Test Baru 🎬.mp4")
@@ -96,7 +214,8 @@ class HybridDownloaderTests(unittest.TestCase):
     def test_index_and_health_routes(self) -> None:
         res_home = self.client.get("/")
         self.assertEqual(res_home.status_code, 200)
-        self.assertIn(b"Video Downloader", res_home.data)
+        self.assertIn(b"TikTok", res_home.data)
+        self.assertIn(b"Instagram", res_home.data)
 
         res_health = self.client.get("/health")
         self.assertEqual(res_health.status_code, 200)
@@ -105,7 +224,7 @@ class HybridDownloaderTests(unittest.TestCase):
     def test_process_rejects_unsupported_domain(self) -> None:
         res = self.client.post("/api/process", json={"url": "https://vimeo.com/12345"})
         self.assertEqual(res.status_code, 400)
-        self.assertIn("Platform belum didukung", res.get_json()["error"])
+        self.assertIn("TikTok", res.get_json()["error"])
 
     def test_process_rejects_video_over_max_duration(self) -> None:
         mock_ydl = MagicMock()
@@ -148,6 +267,33 @@ class HybridDownloaderTests(unittest.TestCase):
         self.assertEqual(data["mode"], "direct")
         self.assertEqual(len(data["items"]), 2)
         self.assertEqual(data["items"][1]["resolution"], "1080p")
+
+    def test_process_tiktok_always_uses_server_job(self) -> None:
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value.extract_info.return_value = {
+            "title": "Konten TikTok Keren",
+            "duration": 30,
+            "formats": [
+                {"ext": "mp4", "protocol": "https", "vcodec": "h264", "acodec": "aac", "height": 1080, "url": "https://v16.tiktokcdn.com/video.mp4"}
+            ],
+        }
+
+        fake_job = downloader.DownloadJob(
+            job_id="tkjob1234567",
+            url="https://vt.tiktok.com/ZSYabc123/",
+            platform="tiktok",
+            title="Konten TikTok Keren",
+            status="queued",
+        )
+        with patch("app.yt_dlp.YoutubeDL", return_value=mock_ydl), \
+             patch("app.has_enough_disk_space", return_value=True), \
+             patch("app.enqueue_download_job", return_value=fake_job):
+            res = self.client.post("/api/process", json={"url": "https://vt.tiktok.com/ZSYabc123/"})
+
+        self.assertEqual(res.status_code, 202)
+        payload = res.get_json()
+        self.assertEqual(payload["mode"], "job")
+        self.assertEqual(payload["platform"], "tiktok")
 
     def test_process_job_mode_and_file_streaming(self) -> None:
         mock_ydl = MagicMock()

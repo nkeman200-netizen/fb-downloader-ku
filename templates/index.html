@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Video Downloader — FB, YouTube & X</title>
+    <title>Video Downloader — FB, YT, X, TikTok & IG</title>
     <style>
         :root {
             color-scheme: light dark;
@@ -110,6 +110,16 @@
 
         .platform-pill[data-platform="x"][data-active="true"] {
             background: #111827;
+            color: #ffffff;
+        }
+
+        .platform-pill[data-platform="tiktok"][data-active="true"] {
+            background: #0d9488;
+            color: #ffffff;
+        }
+
+        .platform-pill[data-platform="instagram"][data-active="true"] {
+            background: linear-gradient(135deg, #e1306c, #f77737);
             color: #ffffff;
         }
 
@@ -357,7 +367,9 @@
             <ul class="platforms" aria-label="Platform didukung">
                 <li class="platform-pill" data-platform="facebook">Facebook</li>
                 <li class="platform-pill" data-platform="youtube">YouTube</li>
-                <li class="platform-pill" data-platform="x">X / Twitter</li>
+                <li class="platform-pill" data-platform="x">X</li>
+                <li class="platform-pill" data-platform="tiktok">TikTok</li>
+                <li class="platform-pill" data-platform="instagram">Instagram</li>
             </ul>
         </header>
 
@@ -423,6 +435,8 @@
                     if (/(^|\.)(facebook\.com|fb\.watch|fb\.com)$/.test(host)) return "facebook";
                     if (/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/.test(host)) return "youtube";
                     if (/(^|\.)(x\.com|twitter\.com|t\.co|fxtwitter\.com|vxtwitter\.com|fixupx\.com)$/.test(host)) return "x";
+                    if (/(^|\.)(tiktok\.com)$/.test(host)) return "tiktok";
+                    if (/(^|\.)(instagram\.com|instagr\.am|ddinstagram\.com)$/.test(host)) return "instagram";
                 } catch {
                     return null;
                 }

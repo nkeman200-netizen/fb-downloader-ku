@@ -33,17 +33,25 @@ MAX_FILESIZE_MB = int(os.environ.get("MAX_FILESIZE_MB", "600"))
 MIN_FREE_DISK_MB = int(os.environ.get("MIN_FREE_DISK_MB", "1024"))  # sisakan >= 1 GB di LXC
 MAX_TEMP_USAGE_MB = int(os.environ.get("MAX_TEMP_USAGE_MB", "1024"))  # batas folder temp
 FILE_TTL_SECONDS = int(os.environ.get("FILE_TTL_SECONDS", "600"))  # auto-hapus setelah 10 menit
-MAX_WORKERS = int(os.environ.get("MAX_WORKERS", "2"))
+MAX_WORKERS = int(os.environ.get("MAX_WORKERS", "1"))  # 1 job aktif sekaligus agar hemat RAM LXC
+YOUTUBE_MAX_HEIGHT = int(os.environ.get("YOUTUBE_MAX_HEIGHT", "1080"))
+COOKIES_DIR = Path(os.environ.get("COOKIES_DIR", "/app/cookies"))
 COOKIES_FILE = os.environ.get("COOKIES_FILE", "/app/cookies/cookies.txt")
 POT_SERVER_URL = os.environ.get("POT_SERVER_URL", "").strip()
 ALLOW_ALL_DOMAINS = os.environ.get("ALLOW_ALL_DOMAINS", "0") == "1"
 
-# Prioritas format: resolusi tertinggi MP4 H.264 + AAC (remux cepat & 100% kompatibel HP)
-BEST_MP4_FORMAT = os.environ.get(
-    "YTDLP_FORMAT",
+# Format selector per platform
+CUSTOM_YTDLP_FORMAT = os.environ.get("YTDLP_FORMAT", "").strip()
+DEFAULT_BEST_MP4_FORMAT = (
     "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
     "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
-    "bestvideo+bestaudio/best[ext=mp4]/best",
+    "bestvideo+bestaudio/best[ext=mp4]/best"
+)
+TIKTOK_NO_WATERMARK_FORMAT = (
+    "best[ext=mp4][format_note!*=?watermark][format_id!*=?download]/"
+    "best[ext=mp4][format_note!*=?watermark]/"
+    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+    "best[ext=mp4]/best"
 )
 
 PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -72,12 +80,26 @@ PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
         "vxtwitter.com",
         "fixupx.com",
     ),
+    "tiktok": (
+        "tiktok.com",
+        "m.tiktok.com",
+        "vm.tiktok.com",
+        "vt.tiktok.com",
+    ),
+    "instagram": (
+        "instagram.com",
+        "m.instagram.com",
+        "instagr.am",
+        "ddinstagram.com",
+    ),
 }
 
 PLATFORM_LABELS = {
     "facebook": "Facebook",
     "youtube": "YouTube",
     "x": "X (Twitter)",
+    "tiktok": "TikTok",
+    "instagram": "Instagram",
     "other": "Video",
 }
 
@@ -86,7 +108,7 @@ PLATFORM_LABELS = {
 # Utilitas Platform, Validasi, & Sanitasi
 # ---------------------------------------------------------------------------
 def detect_platform(url: str) -> str | None:
-    """Validasi URL dan deteksi platform (facebook, youtube, x)."""
+    """Validasi URL dan deteksi platform (facebook, youtube, x, tiktok, instagram)."""
     try:
         parsed = urlparse(url.strip())
     except ValueError:
@@ -107,12 +129,14 @@ def detect_platform(url: str) -> str | None:
 
 
 def normalize_url(url: str) -> str:
-    """Normalisasi minor untuk link mirror X (fxtwitter/vxtwitter -> x.com)."""
+    """Normalisasi minor untuk link mirror X dan Instagram."""
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     host = (parsed.hostname or "").lower()
     if host in ("fxtwitter.com", "vxtwitter.com", "fixupx.com"):
         return cleaned.replace(host, "x.com", 1)
+    if host == "ddinstagram.com":
+        return cleaned.replace(host, "instagram.com", 1)
     return cleaned
 
 
@@ -149,7 +173,42 @@ def format_resolution(entry: dict[str, Any], fmt: dict[str, Any] | None = None) 
     return "HD"
 
 
-def build_base_ydl_opts() -> dict[str, Any]:
+def resolve_cookies_file(platform: str | None) -> str | None:
+    """Prioritaskan cookies per platform (mis. /app/cookies/instagram.txt), lalu cookies.txt global."""
+    if platform:
+        platform_file = COOKIES_DIR / f"{platform}.txt"
+        if platform_file.is_file() and platform_file.stat().st_size > 0:
+            return str(platform_file)
+
+    if COOKIES_FILE:
+        fallback = Path(COOKIES_FILE)
+        if fallback.is_file() and fallback.stat().st_size > 0:
+            return str(fallback)
+
+    return None
+
+
+def get_format_selector(platform: str) -> str:
+    """Pilih format selector optimal sesuai platform dan batas resolusi LXC."""
+    if CUSTOM_YTDLP_FORMAT:
+        return CUSTOM_YTDLP_FORMAT
+
+    if platform == "youtube":
+        h = YOUTUBE_MAX_HEIGHT
+        return (
+            f"bestvideo[height<={h}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={h}]+bestaudio/"
+            f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
+        )
+
+    if platform == "tiktok":
+        return TIKTOK_NO_WATERMARK_FORMAT
+
+    return DEFAULT_BEST_MP4_FORMAT
+
+
+def build_base_ydl_opts(platform: str | None = None) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -157,13 +216,14 @@ def build_base_ydl_opts() -> dict[str, Any]:
         "socket_timeout": 20,
         "retries": 3,
         "fragment_retries": 3,
-        "concurrent_fragment_downloads": 4,
+        "concurrent_fragment_downloads": 2,
     }
 
-    if COOKIES_FILE and Path(COOKIES_FILE).is_file() and Path(COOKIES_FILE).stat().st_size > 0:
-        opts["cookiefile"] = COOKIES_FILE
+    cookie_path = resolve_cookies_file(platform)
+    if cookie_path:
+        opts["cookiefile"] = cookie_path
 
-    if POT_SERVER_URL:
+    if POT_SERVER_URL and platform == "youtube":
         opts["extractor_args"] = {
             "youtubepot-bgutilhttp": {"base_url": [POT_SERVER_URL]},
         }
@@ -174,17 +234,22 @@ def build_base_ydl_opts() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Logika Hybrid: Pilih Direct URL jika resolusi terbaik sudah single MP4
 # ---------------------------------------------------------------------------
-def pick_direct_mp4(entry: dict[str, Any], platform: str) -> dict[str, Any] | None:
+def pick_direct_mp4(
+    entry: dict[str, Any],
+    platform: str,
+    uses_cookies: bool = False,
+) -> dict[str, Any] | None:
     """
     Mengembalikan format direct MP4 jika aman dipakai langsung oleh browser HP
     tanpa mengorbankan resolusi tertinggi.
 
-    - YouTube selalu mengembalikan None (wajib server-side mux karena DASH split
-      stream >360p dan URL CDN sering IP-locked -> 403 di HP).
-    - Facebook & X bisa memakai Direct URL jika format progressive MP4 langsung
-      menyamai resolusi tertinggi video tersebut (bukan HLS .m3u8 dan bukan split).
+    - YouTube: selalu server-side mux (DASH split stream >360p & IP-locked CDN).
+    - TikTok: selalu server-side download agar 100% tanpa watermark, bebas 403 CDN,
+      dan langsung save MP4 di HP.
+    - Facebook, X, & Instagram (tanpa cookies): pakai Direct URL jika format
+      progressive MP4 langsung sudah menyamai resolusi tertinggi video tersebut.
     """
-    if platform == "youtube":
+    if platform in ("youtube", "tiktok") or uses_cookies:
         return None
 
     formats = entry.get("formats") or []
@@ -235,7 +300,7 @@ def pick_direct_mp4(entry: dict[str, Any], platform: str) -> dict[str, Any] | No
     best_prog = progressive_candidates[0]
     best_prog_height = int(best_prog.get("height") or 0)
 
-    # Jika ada stream terpisah yang jauh lebih tinggi resolusinya (mis. FB 1080p DASH vs 360p SD),
+    # Jika ada stream terpisah yang lebih tinggi resolusinya (mis. FB/IG 1080p DASH vs 360p SD),
     # gunakan jalur server-side muxing agar user tetap mendapat resolusi tertinggi.
     if max_height > 0 and best_prog_height < max_height:
         return None
@@ -260,8 +325,23 @@ def classify_error(err: Exception, platform: str | None) -> str:
     if "sign in to confirm" in msg or "not a bot" in msg:
         return (
             "YouTube memblokir sementara IP server ini. "
-            "Tambahkan cookies.txt atau aktifkan PO Token provider di server."
+            "Tambahkan cookies/youtube.txt atau aktifkan PO Token provider di server."
         )
+    if "no video formats found" in msg or "there is no video in this post" in msg or "photo" in msg and platform in ("tiktok", "instagram"):
+        return "Link ini berupa foto/slideshow. Saat ini aplikasi hanya mendukung unduhan video."
+    if platform == "instagram" and (
+        "empty media response" in msg
+        or "login required" in msg
+        or "rate-limit" in msg
+        or "checkpoint" in msg
+        or "requested content is not available" in msg
+    ):
+        return (
+            "Instagram membatasi akses tanpa login atau postingan bersifat privat. "
+            "Coba lagi nanti atau tambahkan cookies/instagram.txt di server."
+        )
+    if platform == "tiktok" and ("status code 10204" in msg or "unable to extract" in msg or "blocked" in msg):
+        return "TikTok membatasi permintaan sementara atau video tidak tersedia secara publik."
     if "private" in msg or "login required" in msg or "registered users" in msg:
         return "Video bersifat privat atau memerlukan login (cookies)."
     if "age" in msg or "nsfw" in msg or "adult" in msg:
@@ -274,6 +354,10 @@ def classify_error(err: Exception, platform: str | None) -> str:
         return "Koneksi ke server video terlalu lambat. Silakan coba lagi."
     if platform == "x":
         return "Gagal mengambil video dari X. Pastikan link tweet berisi video dan bersifat publik."
+    if platform == "instagram":
+        return "Gagal mengambil video dari Instagram. Pastikan link adalah Reels/Video publik."
+    if platform == "tiktok":
+        return "Gagal mengambil video dari TikTok. Pastikan link adalah video publik (bukan foto slideshow)."
     return "Gagal mengambil video. Pastikan link benar dan video bersifat publik."
 
 
@@ -432,7 +516,7 @@ def run_download_job(job_id: str) -> None:
                 job_id,
                 status="merging",
                 progress=92,
-                message="Menggabungkan video & audio (MP4)...",
+                message="Menyiapkan file MP4...",
             )
 
     def postprocessor_hook(data: dict[str, Any]) -> None:
@@ -444,14 +528,14 @@ def run_download_job(job_id: str) -> None:
                 message="Menyatukan audio & video...",
             )
 
-    ydl_opts = build_base_ydl_opts()
+    ydl_opts = build_base_ydl_opts(platform)
     if playlist_index is not None:
         ydl_opts["noplaylist"] = False
         ydl_opts["playlist_items"] = str(playlist_index)
 
     ydl_opts.update(
         {
-            "format": BEST_MP4_FORMAT,
+            "format": get_format_selector(platform),
             "merge_output_format": "mp4",
             "outtmpl": str(job_dir / "video.%(ext)s"),
             "progress_hooks": [progress_hook],
@@ -464,7 +548,6 @@ def run_download_job(job_id: str) -> None:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
 
-        # Cari file hasil akhir yang siap dikirim
         output_files = sorted(
             (
                 p
@@ -565,16 +648,20 @@ def process_video():
         return (
             jsonify(
                 {
-                    "error": "Platform belum didukung. Masukkan link dari Facebook, YouTube, atau X (Twitter)."
+                    "error": (
+                        "Platform belum didukung. Masukkan link video dari "
+                        "Facebook, YouTube, X (Twitter), TikTok, atau Instagram."
+                    )
                 }
             ),
             400,
         )
 
     url = normalize_url(raw_url)
+    uses_cookies = resolve_cookies_file(platform) is not None
 
     # 1. Ekstraksi metadata cepat (download=False)
-    inspect_opts = build_base_ydl_opts()
+    inspect_opts = build_base_ydl_opts(platform)
     inspect_opts["skip_download"] = True
 
     try:
@@ -591,7 +678,7 @@ def process_video():
     if not entries:
         return jsonify({"error": "Tidak ada video ditemukan pada link tersebut."}), 404
 
-    # 2. Coba jalur cepat (Direct URL) untuk FB & X jika resolusi tertinggi sudah single MP4
+    # 2. Coba jalur cepat (Direct URL) untuk FB, X, & IG jika resolusi tertinggi sudah single MP4
     direct_items: list[dict[str, Any]] = []
     all_direct_ok = True
 
@@ -608,7 +695,7 @@ def process_video():
                 400,
             )
 
-        direct = pick_direct_mp4(entry, platform)
+        direct = pick_direct_mp4(entry, platform, uses_cookies=uses_cookies)
         if direct:
             entry_title = entry.get("title") or info.get("title") or f"Video_{PLATFORM_LABELS[platform]}"
             if len(entries) > 1:
@@ -638,7 +725,7 @@ def process_video():
             }
         )
 
-    # 3. Jalur Server-Side Download & FFmpeg Remux (YouTube HD, FB DASH HD, X HLS/m3u8)
+    # 3. Jalur Server-Side Download & FFmpeg Remux (YouTube HD, TikTok no-watermark, FB/IG DASH, X HLS)
     if not has_enough_disk_space():
         return (
             jsonify(
@@ -649,7 +736,6 @@ def process_video():
             507,
         )
 
-    # Buat job untuk tiap entry yang butuh diproses server (umumnya 1; di X bisa multi-video)
     jobs_payload: list[dict[str, Any]] = []
     for idx, entry in enumerate(entries, start=1):
         entry_url = entry.get("webpage_url") or url
@@ -657,7 +743,7 @@ def process_video():
         if len(entries) > 1:
             entry_title = f"{entry_title} (Video {idx})"
 
-        direct = pick_direct_mp4(entry, platform)
+        direct = pick_direct_mp4(entry, platform, uses_cookies=uses_cookies)
         if direct:
             jobs_payload.append(
                 {

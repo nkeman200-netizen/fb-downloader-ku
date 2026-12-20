@@ -10,12 +10,15 @@ services:
       - MIN_FREE_DISK_MB=1024
       - MAX_TEMP_USAGE_MB=1024
       - FILE_TTL_SECONDS=600
-      - MAX_WORKERS=2
+      - MAX_WORKERS=1
+      - YOUTUBE_MAX_HEIGHT=1080
+      - COOKIES_DIR=/app/cookies
       - COOKIES_FILE=/app/cookies/cookies.txt
       # Aktifkan baris di bawah jika menyalakan sidecar PO Token (profile: pot)
       # - POT_SERVER_URL=http://bgutil-provider:4416
     volumes:
-      # Opsional: taruh cookies.txt di ./cookies/cookies.txt bila YouTube/X meminta verifikasi
+      # Opsional: taruh cookies per platform (instagram.txt, youtube.txt, x.txt, tiktok.txt)
+      # atau cookies.txt di ./cookies/ tanpa perlu rebuild container
       - ./cookies:/app/cookies:ro
     mem_limit: 512m
     restart: unless-stopped
