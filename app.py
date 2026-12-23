@@ -3,10 +3,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
+import json
 import logging
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -40,16 +42,26 @@ COOKIES_FILE = os.environ.get("COOKIES_FILE", "/app/cookies/cookies.txt")
 POT_SERVER_URL = os.environ.get("POT_SERVER_URL", "").strip()
 ALLOW_ALL_DOMAINS = os.environ.get("ALLOW_ALL_DOMAINS", "0") == "1"
 
-# Format selector per platform
+# Format selector per platform — WAJIB prioritaskan H.264 (avc1/h264) + AAC (mp4a)
+# agar 100% bisa diputar di Galeri HP & WhatsApp (hindari HEVC/bytevc1, AV1, VP9, Opus)
 CUSTOM_YTDLP_FORMAT = os.environ.get("YTDLP_FORMAT", "").strip()
 DEFAULT_BEST_MP4_FORMAT = (
-    "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+    "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a][acodec^=mp4a]/"
+    "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+    "bestvideo[vcodec^=h264]+bestaudio[acodec^=mp4a]/"
+    "best[ext=mp4][vcodec^=avc1][acodec^=mp4a]/"
+    "best[ext=mp4][vcodec^=h264]/"
     "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
     "bestvideo+bestaudio/best[ext=mp4]/best"
 )
 TIKTOK_NO_WATERMARK_FORMAT = (
+    "best[ext=mp4][vcodec^=h264][format_note!*=?watermark][format_id!*=?download]/"
+    "best[ext=mp4][vcodec^=avc1][format_note!*=?watermark][format_id!*=?download]/"
+    "best[ext=mp4][vcodec^=h264][format_note!*=?watermark]/"
+    "best[ext=mp4][vcodec^=avc1][format_note!*=?watermark]/"
     "best[ext=mp4][format_note!*=?watermark][format_id!*=?download]/"
     "best[ext=mp4][format_note!*=?watermark]/"
+    "bestvideo[ext=mp4][vcodec^=h264]+bestaudio[ext=m4a]/"
     "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
     "best[ext=mp4]/best"
 )
@@ -196,7 +208,10 @@ def get_format_selector(platform: str) -> str:
     if platform == "youtube":
         h = YOUTUBE_MAX_HEIGHT
         return (
-            f"bestvideo[height<={h}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={h}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a][acodec^=mp4a]/"
+            f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+            f"bestvideo[height<={h}][vcodec^=h264]+bestaudio[acodec^=mp4a]/"
+            f"best[height<={h}][ext=mp4][vcodec^=avc1][acodec^=mp4a]/"
             f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
             f"bestvideo[height<={h}]+bestaudio/"
             f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
@@ -232,6 +247,179 @@ def build_base_ydl_opts(platform: str | None = None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Utilitas Kompatibilitas Codec HP / WhatsApp (H.264 yuv420p + AAC + faststart)
+# ---------------------------------------------------------------------------
+def is_mobile_compatible_vcodec(vcodec: str | None) -> bool:
+    if not vcodec or vcodec == "none":
+        return False
+    c = vcodec.lower()
+    return c.startswith(("avc", "h264", "x264"))
+
+
+def is_mobile_compatible_acodec(acodec: str | None) -> bool:
+    if not acodec or acodec == "none":
+        return True
+    c = acodec.lower()
+    return c.startswith(("mp4a", "aac"))
+
+
+def probe_media_streams(file_path: Path) -> tuple[str | None, str | None, str | None]:
+    """Kembalikan (video_codec, pix_fmt, audio_codec) memakai ffprobe."""
+    if not shutil.which("ffprobe"):
+        return None, None, None
+
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,codec_name,pix_fmt",
+        "-of",
+        "json",
+        str(file_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+    if proc.returncode != 0:
+        return None, None, None
+
+    try:
+        data = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return None, None, None
+
+    vcodec: str | None = None
+    pix_fmt: str | None = None
+    acodec: str | None = None
+    for stream in data.get("streams") or []:
+        stype = stream.get("codec_type")
+        if stype == "video" and not vcodec:
+            vcodec = (stream.get("codec_name") or "").lower()
+            pix_fmt = (stream.get("pix_fmt") or "").lower()
+        elif stype == "audio" and not acodec:
+            acodec = (stream.get("codec_name") or "").lower()
+
+    return vcodec, pix_fmt, acodec
+
+
+def ensure_mobile_compatible_mp4(file_path: Path, job_id: str) -> Path:
+    """
+    Pastikan output akhir adalah MP4 H.264 (yuv420p) + AAC + faststart agar
+    pasti muncul thumbnail dan bisa diputar di Galeri HP & WhatsApp.
+    - Jika sudah h264 + yuv420p + aac + .mp4: hanya remux faststart (-c copy) sangat cepat.
+    - Jika video sudah h264 yuv420p tapi audio opus/lain: copy video + convert audio AAC.
+    - Jika video HEVC/AV1/VP9/10-bit: transcode ringan ke libx264 yuv420p + AAC.
+    """
+    if not shutil.which("ffmpeg"):
+        return file_path
+
+    vcodec, pix_fmt, acodec = probe_media_streams(file_path)
+    if not vcodec:
+        return file_path
+
+    video_ok = vcodec == "h264" and (not pix_fmt or pix_fmt == "yuv420p")
+    audio_ok = acodec in (None, "aac")
+
+    target_path = file_path.with_name("video_compat.mp4")
+
+    if video_ok and audio_ok:
+        # Remux ringan <0.3s agar moov atom selalu di depan (thumbnail Galeri/WA langsung muncul)
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(file_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(target_path),
+        ]
+    elif video_ok and not audio_ok:
+        update_job(
+            job_id,
+            status="merging",
+            progress=96,
+            message="Menyesuaikan audio agar kompatibel WhatsApp...",
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(file_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            str(target_path),
+        ]
+    else:
+        logger.info(
+            "Job %s transcode ke H.264 (asal: v=%s pix=%s a=%s)",
+            job_id,
+            vcodec,
+            pix_fmt,
+            acodec,
+        )
+        update_job(
+            job_id,
+            status="merging",
+            progress=96,
+            message="Mengonversi codec ke MP4 (H.264) untuk Galeri & WA...",
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(file_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            "-threads",
+            "2",
+            str(target_path),
+        ]
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
+    if proc.returncode == 0 and target_path.is_file() and target_path.stat().st_size > 0:
+        try:
+            file_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return target_path
+
+    logger.warning("Konversi kompatibilitas job %s gagal (rc=%s), pakai file asli", job_id, proc.returncode)
+    target_path.unlink(missing_ok=True)
+    return file_path
+
+
+# ---------------------------------------------------------------------------
 # Logika Hybrid: Pilih Direct URL jika resolusi terbaik sudah single MP4
 # ---------------------------------------------------------------------------
 def pick_direct_mp4(
@@ -241,13 +429,13 @@ def pick_direct_mp4(
 ) -> dict[str, Any] | None:
     """
     Mengembalikan format direct MP4 jika aman dipakai langsung oleh browser HP
-    tanpa mengorbankan resolusi tertinggi.
+    tanpa mengorbankan resolusi tertinggi maupun kompatibilitas Galeri/WhatsApp.
 
     - YouTube: selalu server-side mux (DASH split stream >360p & IP-locked CDN).
-    - TikTok: selalu server-side download agar 100% tanpa watermark, bebas 403 CDN,
-      dan langsung save MP4 di HP.
-    - Facebook, X, & Instagram (tanpa cookies): pakai Direct URL jika format
-      progressive MP4 langsung sudah menyamai resolusi tertinggi video tersebut.
+    - TikTok: selalu server-side download agar 100% tanpa watermark, H.264/AAC,
+      bebas 403 CDN, dan langsung save MP4 di HP.
+    - Facebook, X, & Instagram (tanpa cookies): pakai Direct URL hanya jika format
+      progressive MP4 H.264 + AAC sudah menyamai resolusi tertinggi video tersebut.
     """
     if platform in ("youtube", "tiktok") or uses_cookies:
         return None
@@ -257,7 +445,19 @@ def pick_direct_mp4(
         direct_url = entry.get("url")
         protocol = (entry.get("protocol") or "").lower()
         ext = (entry.get("ext") or "").lower()
-        if direct_url and protocol in ("http", "https", "") and ext == "mp4" and ".m3u8" not in direct_url:
+        vcodec = entry.get("vcodec")
+        acodec = entry.get("acodec")
+        # Jika codec tidak diketahui (misal extractor lama), izinkan hanya jika bukan hevc/av1/vp9
+        vcodec_ok = (vcodec is None) or is_mobile_compatible_vcodec(vcodec)
+        acodec_ok = is_mobile_compatible_acodec(acodec)
+        if (
+            direct_url
+            and protocol in ("http", "https", "")
+            and ext == "mp4"
+            and ".m3u8" not in direct_url
+            and vcodec_ok
+            and acodec_ok
+        ):
             return {
                 "url": direct_url,
                 "ext": "mp4",
@@ -275,11 +475,17 @@ def pick_direct_mp4(
         url = fmt.get("url") or ""
         ext = (fmt.get("ext") or "").lower()
         protocol = (fmt.get("protocol") or "").lower()
+        vcodec = fmt.get("vcodec")
         acodec = fmt.get("acodec")
 
         if not url or ext != "mp4":
             continue
         if protocol not in ("http", "https") or ".m3u8" in url:
+            continue
+        # Wajib H.264 & AAC agar tidak rusak di Galeri HP / WhatsApp
+        if vcodec and not is_mobile_compatible_vcodec(vcodec):
+            continue
+        if not is_mobile_compatible_acodec(acodec):
             continue
         # Jika video memang memiliki track audio, format direct wajib punya audio juga
         if has_any_audio and acodec in (None, "none"):
@@ -560,7 +766,7 @@ def run_download_job(job_id: str) -> None:
         if not output_files:
             raise RuntimeError("File hasil unduhan tidak ditemukan.")
 
-        final_file = output_files[0]
+        final_file = ensure_mobile_compatible_mp4(output_files[0], job_id)
         resolved_info = info
         if isinstance(info, dict) and info.get("entries"):
             first_entry = next((e for e in info["entries"] if isinstance(e, dict)), None)

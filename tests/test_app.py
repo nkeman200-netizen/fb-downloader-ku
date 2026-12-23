@@ -70,7 +70,7 @@ class HybridDownloaderTests(unittest.TestCase):
     def test_format_selectors_tiktok_no_watermark_and_youtube_1080p(self) -> None:
         ydl = yt_dlp.YoutubeDL({"quiet": True})
 
-        # TikTok harus buang versi watermark dan pilih resolusi tertinggi non-watermark
+        # TikTok harus buang versi watermark DAN prioritaskan h264 agar kompatibel Galeri/WA
         tk_sel = ydl.build_format_selector(downloader.get_format_selector("tiktok"))
         tk_sample = {
             "formats": [
@@ -78,6 +78,43 @@ class HybridDownloaderTests(unittest.TestCase):
                     "format_id": "download_addr-0",
                     "ext": "mp4",
                     "vcodec": "h264",
+                    "acodec": "aac",
+                    "height": 1080,
+                    "format_note": "watermarked",
+                    "tbr": 3500,
+                    "url": "https://tiktok.com/wm.mp4",
+                },
+                {
+                    "format_id": "h264_540p",
+                    "ext": "mp4",
+                    "vcodec": "h264",
+                    "acodec": "aac",
+                    "height": 540,
+                    "tbr": 1200,
+                    "url": "https://tiktok.com/h264_540.mp4",
+                },
+                {
+                    "format_id": "bytevc1_1080p",
+                    "ext": "mp4",
+                    "vcodec": "h265",
+                    "acodec": "aac",
+                    "height": 1080,
+                    "tbr": 2200,
+                    "url": "https://tiktok.com/clean1080.mp4",
+                },
+            ]
+        }
+        tk_picked = list(tk_sel(tk_sample))
+        self.assertEqual(tk_picked[0]["format_id"], "h264_540p")
+
+        # Jika TikTok hanya menyediakan bytevc1 (tanpa h264), fallback tetap pilih non-watermark
+        tk_hevc_only = {
+            "incomplete_formats": False,
+            "formats": [
+                {
+                    "format_id": "download_addr-0",
+                    "ext": "mp4",
+                    "vcodec": "h265",
                     "acodec": "aac",
                     "height": 1080,
                     "format_note": "watermarked",
@@ -95,8 +132,7 @@ class HybridDownloaderTests(unittest.TestCase):
                 },
             ]
         }
-        tk_picked = list(tk_sel(tk_sample))
-        self.assertEqual(tk_picked[0]["format_id"], "bytevc1_1080p")
+        self.assertEqual(list(tk_sel(tk_hevc_only))[0]["format_id"], "bytevc1_1080p")
 
         # YouTube harus berhenti di <= 1080p meski tersedia 4K (2160p)
         yt_sel = ydl.build_format_selector(downloader.get_format_selector("youtube"))
@@ -150,6 +186,61 @@ class HybridDownloaderTests(unittest.TestCase):
 
         # Instagram jika sedang memakai cookies -> server-side agar bebas 403 di HP
         self.assertIsNone(downloader.pick_direct_mp4(sample_prog, "instagram", uses_cookies=True))
+
+        # MP4 ber-codec AV1 atau HEVC harus ditolak dari Direct URL agar dikonversi ke H.264 di server
+        av1_mp4 = {
+            "formats": [
+                {"ext": "mp4", "protocol": "https", "vcodec": "av01.0.08M.08", "acodec": "mp4a", "height": 1080, "url": "https://cdn.example/av1.mp4"},
+            ]
+        }
+        self.assertIsNone(downloader.pick_direct_mp4(av1_mp4, "instagram"))
+        self.assertIsNone(downloader.pick_direct_mp4(av1_mp4, "facebook"))
+
+    def test_ensure_mobile_compatible_mp4_strategies(self) -> None:
+        job_dir = downloader.DOWNLOAD_DIR / "compattest"
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. H.264 + AAC -> remux faststart (-c copy), tanpa libx264
+        src1 = job_dir / "video1.mp4"
+        src1.write_bytes(b"raw")
+        captured_cmds: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            captured_cmds.append(cmd)
+            Path(cmd[-1]).write_bytes(b"converted")
+            m = MagicMock()
+            m.returncode = 0
+            return m
+
+        with patch("app.shutil.which", return_value="/usr/bin/ffmpeg"), \
+             patch("app.probe_media_streams", return_value=("h264", "yuv420p", "aac")), \
+             patch("app.subprocess.run", side_effect=fake_run):
+            out1 = downloader.ensure_mobile_compatible_mp4(src1, "compattest")
+        self.assertEqual(out1.name, "video_compat.mp4")
+        self.assertIn("copy", captured_cmds[-1])
+        self.assertNotIn("libx264", captured_cmds[-1])
+
+        # 2. H.264 + Opus -> copy video + convert audio aac
+        src2 = job_dir / "video2.mp4"
+        src2.write_bytes(b"raw")
+        with patch("app.shutil.which", return_value="/usr/bin/ffmpeg"), \
+             patch("app.probe_media_streams", return_value=("h264", "yuv420p", "opus")), \
+             patch("app.subprocess.run", side_effect=fake_run):
+            downloader.ensure_mobile_compatible_mp4(src2, "compattest")
+        self.assertIn("-c:v", captured_cmds[-1])
+        self.assertIn("copy", captured_cmds[-1])
+        self.assertIn("aac", captured_cmds[-1])
+
+        # 3. HEVC (bytevc1) -> transcode ke libx264 yuv420p + aac
+        src3 = job_dir / "video3.mp4"
+        src3.write_bytes(b"raw")
+        with patch("app.shutil.which", return_value="/usr/bin/ffmpeg"), \
+             patch("app.probe_media_streams", return_value=("hevc", "yuv420p", "aac")), \
+             patch("app.subprocess.run", side_effect=fake_run):
+            downloader.ensure_mobile_compatible_mp4(src3, "compattest")
+        self.assertIn("libx264", captured_cmds[-1])
+        self.assertIn("yuv420p", captured_cmds[-1])
+        self.assertIn("+faststart", captured_cmds[-1])
 
         # FB progressive tertinggi -> Direct URL
         fb_prog = {
